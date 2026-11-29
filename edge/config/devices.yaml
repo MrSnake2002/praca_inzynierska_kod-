@@ -1,0 +1,184 @@
+# źródła: file | gpio | serial | mqtt | command
+# kanał: quantity, unit, kind, field (x w expr), expr, uncertainty, range, flags, decimals, deadband
+# urządzenie: id, sensor_type, location, protocol, publish (always | on_change), heartbeat_s, enabled
+
+devices:
+
+  # 1-Wire
+  # sonda odłączona 4.11.2026, po podłączeniu usunąć enabled: false
+  - id: "ds18b20-{dir}"
+    enabled: false
+    sensor_type: DS18B20
+    protocol: 1-wire
+    source: {type: file, dir: "/sys/bus/w1/devices/28-*", files: {raw: temperature}, period_s: 10}
+    channels:
+      - quantity: temperature
+        unit: Cel
+        field: raw                
+        expr: "x / 1000"
+        uncertainty: 0.5           
+        range: [-55, 125]
+        flags:
+          power_on_reset: "x == 85000"   # wartość po włączeniu zasilania, a nie pomiar
+
+  # DHT
+  - id: dht22-gpio17
+    sensor_type: DHT22
+    protocol: gpio-dht
+    source:
+      type: file
+      dir: "/sys/bus/iio/devices/iio:device*"
+      where: {name: "dht11@11"}
+      files: {t: in_temp_input, h: in_humidityrelative_input}
+      period_s: 10
+      retries: 3                   # DHT bywa nieudany; kolejna próba po >= 2 s
+      retry_delay_s: 2.1
+    channels:
+      - {quantity: temperature, unit: Cel, field: t, expr: "x / 1000", decimals: 3,
+         uncertainty: 0.5, range: [-40, 80]}
+      - {quantity: humidity, unit: "%", field: h, expr: "x / 1000", decimals: 3,
+         uncertainty: 2.0, range: [0, 100]}
+
+  - id: am2302-gpio5
+    sensor_type: AM2302
+    protocol: gpio-dht
+    source:
+      type: file
+      dir: "/sys/bus/iio/devices/iio:device*"
+      where: {name: "dht11@5"}
+      files: {t: in_temp_input, h: in_humidityrelative_input}
+      period_s: 10
+      retries: 3
+      retry_delay_s: 2.1
+    channels:
+      - {quantity: temperature, unit: Cel, field: t, expr: "x / 1000", decimals: 3,
+         uncertainty: 0.5, range: [-40, 80]}
+      - {quantity: humidity, unit: "%", field: h, expr: "x / 1000", decimals: 3,
+         uncertainty: 2.0, range: [0, 100]}
+
+  # GPIO
+  # pull_up: aktywne = pin zwarty do masy
+  - id: kontaktron-gpio27
+    sensor_type: reed-switch
+    protocol: gpio
+    source: {type: gpio, pin: 27, pull_up: true, bounce_s: 0.05, mode: state}
+    channels:
+      - {quantity: door_closed, kind: state, field: active}  
+  # bariera IR wyłączona 2.11.2026
+  - id: bariera-gpio22
+    enabled: false
+    sensor_type: ir-beam
+    protocol: gpio
+    source: {type: gpio, pin: 22, pull_up: true, bounce_s: 0.01, mode: event, trigger: active}
+    channels:
+      - {quantity: beam_break, kind: event, expr: "true"}
+
+  # Arduino po USB
+  # jeden port, match wybiera węzeł A1
+  # ADC 10 bit: 0..1023 = 0..5 V
+  - id: sen0159-a1
+    sensor_type: SEN0159
+    protocol: usb-serial-csv
+    source: &arduino
+      type: serial
+      port: "/dev/serial/by-id/*Arduino*"
+      baud: 115200
+      format: csv
+      columns: [node, seq, millis, co2_raw, rain_raw, rain_do]
+      match: {node: A1}
+      millis_field: millis         
+      seq_field: seq              
+      # na Arduino: wentylator D8, alarm okna D9 (nieużywany)
+      actuators: {wentylator: F, alarm_okna: B}
+    channels:
+      - {quantity: co2_voltage, unit: V, field: co2_raw, expr: "x * 5 / 1023", decimals: 4,
+         range: [0, 5]}
+      # wzór z biblioteki DFRobot: log10(ppm) = (V/8.5 - V400) / (dV / (log10(400) - 3)) + log10(400)
+      - {quantity: co2, unit: ppm, field: co2_raw, decimals: 0, range: [400, 10000],
+          expr: "10 ** ((x * 5 / 1023 / 8.5 - 0.3059) / (0.030 / (2.602 - 3)) + 2.602)"}
+
+  - id: yl83-a1
+    sensor_type: YL-83
+    protocol: usb-serial-csv
+    source: *arduino
+    publish: on_change
+    heartbeat_s: 300
+    channels:
+      - {quantity: rain_level, unit: "%", field: rain_raw, expr: "(1023 - x) * 100 / 1023",
+         decimals: 1, range: [0, 100], deadband: 2}
+      # < 900 = mokro (sucho ~1000)
+      - {quantity: rain, kind: state, field: rain_raw, expr: "x < 900"}
+
+  # Zigbee (Zigbee2MQTT)
+  # temat zigbee2mqtt/<friendly_name>, brakujące wpisy: python -m iot_edge.registry zigbee
+  
+  - id: powietrze_aqara
+    sensor_type: VOCKQJK11LM
+    description: Aqara TVOC air quality monitor
+    protocol: zigbee
+    source: {type: mqtt, topic: "zigbee2mqtt/powietrze_aqara", ts_field: last_seen}
+    publish: on_change
+    heartbeat_s: 300
+    channels:
+      - {field: temperature, quantity: temperature, unit: Cel, uncertainty: 0.3, range: [-20, 60]}
+      - {field: humidity, quantity: humidity, unit: "%", uncertainty: 3.0, range: [0, 100]}
+      - {field: voc, quantity: tvoc, unit: "[ppb]"}
+      - {field: air_quality, quantity: air_quality, kind: state}
+      - {field: battery, quantity: battery, unit: "%"}
+      - {field: linkquality, quantity: link_quality, unit: "1", deadband: 30}
+
+  - id: okno_samjin
+    sensor_type: IM6001-MPP01
+    description: SmartThings/SAMJIN multipurpose (okno)
+    protocol: zigbee
+    source: {type: mqtt, topic: "zigbee2mqtt/okno_samjin", ts_field: last_seen}
+    publish: on_change
+    heartbeat_s: 300
+    channels:
+      - {field: contact, quantity: contact_closed, kind: state}   # true = magnes przy czujniku
+      - {field: temperature, quantity: temperature, unit: Cel, uncertainty: 1.0, range: [-20, 60]}
+      - {field: battery, quantity: battery, unit: "%"}
+      - {field: linkquality, quantity: link_quality, unit: "1", deadband: 30}
+
+  - id: mmwave_zym100
+    sensor_type: ZY-M100
+    description: radar mmWave 24 GHz
+    protocol: zigbee
+    source: {type: mqtt, topic: "zigbee2mqtt/mmwave_zym100", ts_field: last_seen}
+    publish: on_change
+    heartbeat_s: 300
+    channels:
+      - {field: presence, quantity: presence, kind: state}
+      - {field: target_distance, quantity: target_distance, unit: m}
+      - {field: illuminance, quantity: illuminance, unit: lx}
+      - {field: linkquality, quantity: link_quality, unit: "1", deadband: 30}
+
+  - id: pir_sonoff
+    sensor_type: SNZB-03
+    description: Sonoff PIR
+    protocol: zigbee
+    source: {type: mqtt, topic: "zigbee2mqtt/pir_sonoff", ts_field: last_seen}
+    publish: on_change
+    heartbeat_s: 300
+    channels:
+      - {field: occupancy, quantity: occupancy, kind: state}
+      - {field: battery, quantity: battery, unit: "%"}
+      - {field: linkquality, quantity: link_quality, unit: "1", deadband: 30}
+
+  # przykłady
+  # temp. CPU RPi:
+  # - id: rpi-cpu
+  #   sensor_type: BCM2711
+  #   protocol: sysfs
+  #   source: {type: file, path: /sys/class/thermal/thermal_zone0/temp, period_s: 30}
+  #   channels:
+  #     - {quantity: cpu_temperature, unit: Cel, field: value, expr: "x / 1000", decimals: 1}
+  #
+  # to samo przez vcgencmd:
+  # - id: rpi-cpu-vcgencmd
+  #   sensor_type: BCM2711
+  #   protocol: command
+  #   source: {type: command, command: "vcgencmd measure_temp", format: regex,
+  #            pattern: "temp=(?P<temp>[0-9.]+)", period_s: 30}
+  #   channels:
+  #     - {quantity: cpu_temperature, unit: Cel, field: temp}

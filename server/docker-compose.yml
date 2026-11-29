@@ -1,0 +1,104 @@
+# docker compose up -d --build
+services:
+  db:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: iot
+      POSTGRES_USER: iot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iot -d iot"]
+      interval: 5s
+      retries: 10
+
+  ingest:
+    build:
+      context: ..
+      dockerfile: server/ingest/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://iot:${POSTGRES_PASSWORD}@db:5432/iot
+      MQTT_HOST: ${MQTT_HOST}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USER: ${MQTT_USER:-laptop}
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+
+  # symulowane elementy wykonawcze
+  actuator-sim:
+    build:
+      context: ..
+      dockerfile: server/ingest/Dockerfile
+    command: ["python", "-m", "ingest.actuator_sim"]
+    restart: unless-stopped
+    environment:
+      MQTT_HOST: ${MQTT_HOST}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USER: ${MQTT_USER:-laptop}
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+
+  api:
+    build: ./api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://iot:${POSTGRES_PASSWORD}@db:5432/iot
+    ports:
+      - "8000:8000"
+
+  analytics:
+    build: ./analytics
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://iot:${POSTGRES_PASSWORD}@db:5432/iot
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+  # raport: docker compose run --rm --build report --days 14
+  report:
+    build: ./evaluation
+    profiles: ["narzedzia"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://iot:${POSTGRES_PASSWORD}@db:5432/iot
+    volumes:
+      - ./wyniki:/out
+
+  # testy T7–T9, np.:
+  #   docker compose run --rm --build ocena analytics.eval_fusion --days 14
+  ocena:
+    build: ./analytics
+    profiles: ["narzedzia"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://iot:${POSTGRES_PASSWORD}@db:5432/iot
+      REPORT_DIR: /out
+    volumes:
+      - ./wyniki:/out
+    entrypoint: ["python", "-m"]
+
+volumes:
+  db-data:

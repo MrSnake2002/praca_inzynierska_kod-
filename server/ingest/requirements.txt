@@ -1,0 +1,4 @@
+paho-mqtt>=2.0,<3
+psycopg[binary]>=3.2,<4
+jsonschema>=4.20
+rfc3339-validator  # sprawdzanie formatu date-time w JSON Schema

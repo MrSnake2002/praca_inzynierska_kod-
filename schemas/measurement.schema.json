@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "iot.measurement/v1",
+  "title": "Rekord kanoniczny platformy IoT (wzorowany na SenML, RFC 8428)",
+  "type": "object",
+  "required": ["schema", "kind", "device_id", "sensor_type", "location", "quantity",
+               "value", "unit", "ts_event", "ts_ingest", "seq", "quality", "source"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "iot.measurement/v1" },
+    "kind": { "enum": ["measurement", "event", "state"] },
+    "device_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+    "sensor_type": { "type": "string" },
+    "location": { "type": "string" },
+    "quantity": { "type": "string" },
+    "value": { "type": ["number", "boolean", "string"] },
+    "unit": { "type": ["string", "null"], "description": "kod UCUM, np. Cel, %, ppm" },
+    "ts_event": { "type": "string", "format": "date-time" },
+    "ts_ingest": { "type": "string", "format": "date-time" },
+    "seq": { "type": "integer", "minimum": 0 },
+    "quality": {
+      "type": "object",
+      "required": ["status", "flags"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["good", "suspect", "bad"] },
+        "flags": { "type": "array", "items": { "type": "string" } },
+        "uncertainty": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["adapter", "protocol", "raw"],
+      "additionalProperties": false,
+      "properties": {
+        "adapter": { "type": "string" },
+        "protocol": { "type": "string" },
+        "raw": { "type": "string" }
+      }
+    }
+  }
+}

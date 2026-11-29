@@ -1,0 +1,17 @@
+# sudo systemctl enable --now iot-edge@file iot-edge@gpio iot-edge@serial iot-edge@mqtt
+# + iot-edge@command, jeśli są takie urządzenia
+[Unit]
+Description=IoT: źródło %i z rejestru urządzeń -> MQTT
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+User=michal
+WorkingDirectory=/home/michal/iot/edge
+EnvironmentFile=/home/michal/iot/edge/config/edge.env
+ExecStart=/home/michal/iot/edge/.venv/bin/python -m iot_edge.run %i
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
